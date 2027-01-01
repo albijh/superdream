@@ -1,0 +1,50 @@
+name: Superdream iPhone
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/iphone.yml']
+permissions:
+  contents: read
+jobs:
+  ipa:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Prepare device build
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          command -v cmake || brew install cmake
+          command -v xcodegen || brew install xcodegen
+          xcrun --sdk iphoneos metal --version || xcodebuild -downloadComponent MetalToolchain
+          ./setup phone
+      - name: Build for iPhone
+        run: |
+          set -euo pipefail
+          xcodebuild -project ios/superdream.xcodeproj -scheme superdream -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DD" \
+            COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO build
+      - name: Verify and package unsigned app
+        run: |
+          set -euo pipefail
+          apps=("$RUNNER_TEMP"/DD/Build/Products/Release-iphoneos/*.app)
+          test "${#apps[@]}" = 1
+          app="${apps[0]}"
+          test "$(plutil -extract DTPlatformName raw "$app/Info.plist")" = iphoneos
+          xcrun lipo -verify_arch arm64 "$app/$(plutil -extract CFBundleExecutable raw "$app/Info.plist")"
+          mkdir Payload
+          ditto "$app" "Payload/$(basename "$app")"
+          zip -qry Superdream.ipa Payload
+          unzip -tq Superdream.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Superdream-iPhone-unsigned
+          path: Superdream.ipa
+          if-no-files-found: error
+          retention-days: 7
